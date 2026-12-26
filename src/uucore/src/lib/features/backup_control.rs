@@ -400,17 +400,23 @@ fn match_method(method: &str, origin: &str) -> UResult<BackupMode> {
     }
 }
 
+/// Returns the path to back `backup_path` up to, or `None` when no backup is
+/// wanted.
+///
+/// Fails when a numbered backup is needed but the directory cannot be listed
+/// and `.~1~` is already taken: without the list the next free number is
+/// unknown, and an existing backup must not be replaced.
 pub fn get_backup_path<S: AsRef<OsStr>>(
     backup_mode: BackupMode,
     backup_path: &Path,
     suffix: S,
-) -> Option<PathBuf> {
-    match backup_mode {
+) -> std::io::Result<Option<PathBuf>> {
+    Ok(match backup_mode {
         BackupMode::None => None,
         BackupMode::Simple => Some(simple_backup_path(backup_path, suffix.as_ref())),
-        BackupMode::Numbered => Some(numbered_backup_path(backup_path)),
-        BackupMode::Existing => Some(existing_backup_path(backup_path, suffix.as_ref())),
-    }
+        BackupMode::Numbered => Some(numbered_backup_path(backup_path)?),
+        BackupMode::Existing => Some(existing_backup_path(backup_path, suffix.as_ref())?),
+    })
 }
 
 fn simple_backup_path<S: AsRef<OsStr>>(path: &Path, suffix: S) -> PathBuf {
@@ -419,7 +425,14 @@ fn simple_backup_path<S: AsRef<OsStr>>(path: &Path, suffix: S) -> PathBuf {
     path.with_file_name(file_name)
 }
 
-fn numbered_backup_path(path: &Path) -> PathBuf {
+fn numbered_backup_path(path: &Path) -> std::io::Result<PathBuf> {
+    if !parent_is_listable(path) {
+        let first = simple_backup_path(path, OsString::from(".~1~"));
+        if fs::symlink_metadata(&first).is_ok() {
+            return Err(already_exists());
+        }
+        return Ok(first);
+    }
     let mut i: u64 = 1;
     loop {
         let new_path = simple_backup_path(path, OsString::from(format!(".~{i}~")));
@@ -428,18 +441,36 @@ fn numbered_backup_path(path: &Path) -> PathBuf {
         // overwrite), and so we do not report a live symlink as missing when
         // the target cannot be stat'd.
         if fs::symlink_metadata(&new_path).is_err() {
-            return new_path;
+            return Ok(new_path);
         }
         i += 1;
     }
 }
 
-fn existing_backup_path<S: AsRef<OsStr>>(path: &Path, suffix: S) -> PathBuf {
+/// Whether the directory holding `path` can be read, i.e. its existing
+/// backups can be listed. A directory with search but no read permission
+/// still lets us stat `.~N~` names, but not see which ones exist.
+fn parent_is_listable(path: &Path) -> bool {
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    fs::read_dir(parent).is_ok()
+}
+
+fn already_exists() -> std::io::Error {
+    #[cfg(unix)]
+    return std::io::Error::from_raw_os_error(libc::EEXIST);
+    #[cfg(not(unix))]
+    return std::io::Error::from(std::io::ErrorKind::AlreadyExists);
+}
+
+fn existing_backup_path<S: AsRef<OsStr>>(path: &Path, suffix: S) -> std::io::Result<PathBuf> {
     let test_path = simple_backup_path(path, OsString::from(".~1~"));
     if fs::symlink_metadata(&test_path).is_ok() {
         return numbered_backup_path(path);
     }
-    simple_backup_path(path, suffix.as_ref())
+    Ok(simple_backup_path(path, suffix.as_ref()))
 }
 
 /// Returns true if backing up `target` would destroy `source`.
@@ -737,14 +768,20 @@ mod tests {
 
     #[test]
     fn test_numbered_backup_path() {
-        assert_eq!(numbered_backup_path(Path::new("")), PathBuf::from(".~1~"));
-        assert_eq!(numbered_backup_path(Path::new("/")), PathBuf::from("/.~1~"));
         assert_eq!(
-            numbered_backup_path(Path::new("/hello/world")),
+            numbered_backup_path(Path::new("")).unwrap(),
+            PathBuf::from(".~1~")
+        );
+        assert_eq!(
+            numbered_backup_path(Path::new("/")).unwrap(),
+            PathBuf::from("/.~1~")
+        );
+        assert_eq!(
+            numbered_backup_path(Path::new("/hello/world")).unwrap(),
             PathBuf::from("/hello/world.~1~")
         );
         assert_eq!(
-            numbered_backup_path(Path::new("/hello/world/")),
+            numbered_backup_path(Path::new("/hello/world/")).unwrap(),
             PathBuf::from("/hello/world.~1~")
         );
     }

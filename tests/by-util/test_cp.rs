@@ -1955,6 +1955,39 @@ fn test_cp_backup_numbered_allows_source_named_like_backup() {
     assert_eq!(at.read(TEST_HELLO_WORLD_SOURCE), "source content");
 }
 
+#[uutests::wasi_ignore(NoPermissionBits)]
+#[test]
+#[cfg(unix)]
+fn test_cp_backup_numbered_unreadable_dir() {
+    // Without read permission the existing backups can't be listed, so only
+    // `.~1~` can be used, and an existing one must not be replaced.
+    if rustix::process::geteuid().is_root() {
+        return; // root ignores the permissions this relies on
+    }
+    let scene = TestScenario::new(util_name!());
+    let at = &scene.fixtures;
+    at.write("a", "a");
+    at.write("b", "b");
+    at.mkdir("d");
+    at.write("d/f", "o");
+    at.set_mode("d", 0o300);
+
+    scene
+        .ucmd()
+        .args(&["--backup=numbered", "a", "d/f"])
+        .succeeds();
+    scene
+        .ucmd()
+        .args(&["--backup=numbered", "b", "d/f"])
+        .fails_with_code(1)
+        .stderr_only("cp: cannot backup 'd/f': File exists\n");
+
+    at.set_mode("d", 0o700);
+    assert_eq!(at.read("d/f"), "a");
+    assert_eq!(at.read("d/f.~1~"), "o");
+    assert!(!at.file_exists("d/f.~2~"));
+}
+
 #[test]
 fn test_cp_backup_no_clobber_conflicting_options() {
     new_ucmd!()

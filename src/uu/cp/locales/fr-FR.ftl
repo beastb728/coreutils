@@ -56,6 +56,7 @@ cp-error-missing-destination-operand = opérande fichier de destination manquant
 cp-error-extra-operand = opérande supplémentaire { $operand }
 cp-error-same-file = { $source } et { $dest } sont le même fichier
 cp-error-backing-up-destroy-source = sauvegarder { $dest } pourrait détruire la source ; { $source } non copié
+cp-error-cannot-backup = impossible de sauvegarder { $dest }
 cp-error-cannot-open-for-reading = impossible d'ouvrir { $source } en lecture : permission refusée
 cp-error-not-writing-dangling-symlink = ne pas écrire à travers le lien symbolique pendant { $dest }
 cp-error-failed-to-clone = échec du clonage de { $dest } depuis { $source } : { $error }

@@ -2333,7 +2333,13 @@ fn handle_existing_dest(
     }
 
     let mut is_dest_removed = false;
-    let backup_path = backup_control::get_backup_path(options.backup, dest, &options.backup_suffix);
+    let backup_path = backup_control::get_backup_path(options.backup, dest, &options.backup_suffix)
+        .map_err(|e| {
+            CpError::IoErrContext(
+                e,
+                translate!("cp-error-cannot-backup", "dest" => dest.quote()),
+            )
+        })?;
     if let Some(backup_path) = &backup_path {
         if backup_would_destroy_source(source, dest, &options.backup_suffix, options.backup, true) {
             return Err(translate!("cp-error-backing-up-destroy-source", "dest" => dest.quote(), "source" => source.quote())
@@ -2655,7 +2661,13 @@ fn handle_copy_mode(
             let mut force = false;
             if dest.exists() {
                 let backup_path =
-                    backup_control::get_backup_path(options.backup, dest, &options.backup_suffix);
+                    backup_control::get_backup_path(options.backup, dest, &options.backup_suffix)
+                        .map_err(|e| {
+                        CpError::IoErrContext(
+                            e,
+                            translate!("cp-error-cannot-backup", "dest" => dest.quote()),
+                        )
+                    })?;
                 if let Some(backup_path) = backup_path {
                     backup_dest(dest, &backup_path, dest.is_symlink())?;
                     fs::remove_file(dest)?;
